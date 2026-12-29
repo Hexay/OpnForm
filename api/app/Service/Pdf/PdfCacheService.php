@@ -87,19 +87,24 @@ class PdfCacheService
     }
 
     /**
-     * Clean up old cached PDFs.
+     * Delete cached PDFs that no cache entry can point to any more.
+     *
+     * Waits twice the cache TTL, so a request that got its path just before the entry expired can still read the file.
+     *
+     * @return int Number of deleted files
      */
-    public function cleanup(): void
+    public function cleanup(): int
     {
-        // This would be run via a scheduled command
-        // Delete files older than cache TTL from the consistent temp folder
-        $files = Storage::files(self::TEMP_FOLDER);
+        $cutoff = time() - 2 * self::CACHE_TTL;
+        $deleted = 0;
 
-        foreach ($files as $file) {
-            $lastModified = Storage::lastModified($file);
-            if (time() - $lastModified > self::CACHE_TTL) {
-                Storage::delete($file);
+        // The listing already holds the dates, so S3 needs no extra request per file.
+        foreach (Storage::getDriver()->listContents(self::TEMP_FOLDER) as $file) {
+            if ($file->isFile() && $file->lastModified() < $cutoff && Storage::delete($file->path())) {
+                $deleted++;
             }
         }
+
+        return $deleted;
     }
 }

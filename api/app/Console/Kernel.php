@@ -30,6 +30,8 @@ class Kernel extends ConsoleKernel
             $schedule->command('app:scheduler-status --mode=record')->everyMinute();
             $schedule->command('telemetry:ping')->hourly();
         }
+        // Last, because the first run may have a long backlog to delete.
+        $schedule->command('forms:pdf-output-cleanup')->hourly()->withoutOverlapping();
     }
 
     /**

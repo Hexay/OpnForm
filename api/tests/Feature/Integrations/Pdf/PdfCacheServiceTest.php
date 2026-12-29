@@ -132,19 +132,41 @@ describe('PdfCacheService', function (): void {
         expect($path1)->not->toBe($path2);
     });
 
-    it('can cleanup old cached pdfs', function (): void {
-        // Create some old cached files
-        Storage::put('pdf-generated/old-file.pdf', 'old content');
+    it('deletes only expired pdfs from the output folder', function (): void {
+        $ages = [
+            'tmp/pdf-output/expired.pdf' => 7300,
+            'tmp/pdf-output/just-expired.pdf' => 3700,
+            'tmp/pdf-output/fresh.pdf' => 0,
+            'tmp/3f2b8c1e-5d47-4a0e-9f61-2c7d8e9a0b1c' => 864000,
+            'pdf-templates/1/template.pdf' => 864000,
+            'forms/1/submissions/answer.pdf' => 864000,
+        ];
+        foreach ($ages as $path => $age) {
+            Storage::put($path, 'content');
+            touch(Storage::path($path), time() - $age);
+        }
 
-        // Simulate the file being old by checking cleanup logic
-        $cacheService = new PdfCacheService();
+        $this->artisan('forms:pdf-output-cleanup')
+            ->expectsOutput('Deleted 1 expired PDF(s).')
+            ->assertSuccessful();
 
-        // The cleanup method checks file modification time
-        // In tests, we just verify the method runs without error
-        $cacheService->cleanup();
+        Storage::assertMissing('tmp/pdf-output/expired.pdf');
+        Storage::assertExists(array_slice(array_keys($ages), 1));
+    });
 
-        // Files within TTL should still exist (our fake file was just created)
-        expect(Storage::exists('pdf-generated/old-file.pdf'))->toBeTrue();
+    it('cleans up nothing when no pdf was ever generated', function (): void {
+        $this->artisan('forms:pdf-output-cleanup')
+            ->expectsOutput('Deleted 0 expired PDF(s).')
+            ->assertSuccessful();
+    });
+
+    it('schedules the pdf cleanup every hour', function (): void {
+        $event = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
+            ->first(fn (\Illuminate\Console\Scheduling\Event $event): bool => str_contains((string) $event->command, 'forms:pdf-output-cleanup'));
+
+        expect($event)->not->toBeNull()
+            ->and($event->expression)->toBe('0 * * * *')
+            ->and($event->withoutOverlapping)->toBeTrue();
     });
 
     it('invalidates cache when template is updated', function (): void {
